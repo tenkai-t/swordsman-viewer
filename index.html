@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>黒い軍服風の剣士 モーションビューア</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; }
+  body {
+    font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", sans-serif;
+    background: linear-gradient(180deg, #eef0f7 0%, #dde3f0 70%, #ccd5e8 100%);
+    color:#2c3550;
+    display:flex; flex-direction:column;
+    overflow:hidden;
+  }
+  header { padding: 14px 16px 4px; text-align:center; }
+  header h1 { font-size: 21px; letter-spacing: .04em; color:#31406e; }
+  header p { font-size: 13px; color:#7180a5; margin-top:2px; }
+  #stage { flex:1; position:relative; min-height:0; }
+  #stage canvas { display:block; }
+  #loading {
+    position:absolute; inset:0; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:10px;
+    font-size:15px; color:#31406e; pointer-events:none; z-index:5;
+  }
+  #bar { width:min(70vw, 280px); height:10px; border-radius:6px; background:#ffffffa8; overflow:hidden; }
+  #barfill { height:100%; width:0%; background:#b08d3c; border-radius:6px; transition:width .2s; }
+  .anims {
+    padding: 10px 12px 2px;
+    display:flex; gap:8px; justify-content:center; flex-wrap:wrap;
+  }
+  .anims button {
+    font-family:inherit; font-size:15px; font-weight:700;
+    padding: 10px 15px; border-radius:999px; border:2px solid #31406e;
+    background:#fff; color:#31406e; cursor:pointer;
+    box-shadow: 0 2px 6px rgba(44,53,80,.16);
+  }
+  .anims button.on { background:#31406e; color:#fff; }
+  .hint { text-align:center; font-size:12px; color:#8b96b5; padding:8px 10px calc(10px + env(safe-area-inset-bottom)); }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<header>
+  <h1>黒い軍服風の剣士 モーションビューア</h1>
+  <p>下のボタンで動きを切り替えられます</p>
+</header>
+
+<div id="stage">
+  <div id="loading">
+    <div>読み込み中…</div>
+    <div id="bar"><div id="barfill"></div></div>
+    <div id="pct">0%</div>
+  </div>
+</div>
+
+<div class="anims" id="anims"></div>
+<div class="hint">ドラッグ＝回す ／ ホイール・ピンチ＝拡大・縮小 ／ 右ドラッグ・2本指ドラッグ＝移動</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const ANIMS = [
+  { name: 'Idle_9',         label: '待機' },
+  { name: 'Walking',        label: '歩く' },
+  { name: 'Running',        label: '走る' },
+  { name: 'Jump_Small',     label: 'ジャンプ' },
+  { name: 'Leap',           label: 'とびこえジャンプ' },
+  { name: 'Chair_Sit',      label: '椅子に座る' },
+  { name: 'Sleep_Normally', label: '寝る' },
+  { name: 'Wave',           label: '手を振る' },
+  { name: 'Cycling',        label: '自転車' },
+];
+const SLEEP_ANIM = 'Sleep_Normally';
+const CLOSED_TEX_URL = 'texture_closed.png?v=20261204-1';
+
+const stage = document.getElementById('stage');
+const loadingEl = document.getElementById('loading');
+const barfill = document.getElementById('barfill');
+const pct = document.getElementById('pct');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
+camera.position.set(0.7, 1.25, 3.4);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.85, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 1.2;
+controls.maxDistance = 8;
+controls.maxPolarAngle = Math.PI * 0.55;
+controls.update();
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const hemi = new THREE.HemisphereLight(0xf4f6ff, 0xc3cbdd, 0.3);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, 1.9);
+sun.position.set(2.5, 4.5, 3);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -2; sun.shadow.camera.right = 2;
+sun.shadow.camera.top = 3; sun.shadow.camera.bottom = -2;
+sun.shadow.camera.far = 15;
+sun.shadow.bias = -0.0005;
+sun.shadow.radius = 4;
+scene.add(sun);
+
+// Soft ground disc + shadow catcher + faint grid
+const disc = new THREE.Mesh(
+  new THREE.CircleGeometry(2.6, 48),
+  new THREE.MeshStandardMaterial({ color: 0xe3e8f4, roughness: 1, metalness: 0 })
+);
+disc.rotation.x = -Math.PI / 2;
+disc.position.y = -0.001;
+scene.add(disc);
+const shadowCatcher = new THREE.Mesh(
+  new THREE.CircleGeometry(2.6, 48),
+  new THREE.ShadowMaterial({ opacity: 0.18 })
+);
+shadowCatcher.rotation.x = -Math.PI / 2;
+shadowCatcher.receiveShadow = true;
+scene.add(shadowCatcher);
+const grid = new THREE.GridHelper(5.2, 26, 0x9aa7c4, 0xc9d2e4);
+grid.material.transparent = true;
+grid.material.opacity = 0.35;
+grid.position.y = 0.001;
+scene.add(grid);
+
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+new ResizeObserver(resize).observe(stage);
+resize();
+
+// ---- Buttons ----
+const btnWrap = document.getElementById('anims');
+const buttons = {};
+for (const a of ANIMS) {
+  const b = document.createElement('button');
+  b.textContent = a.label;
+  b.dataset.anim = a.name;
+  b.addEventListener('click', () => selectAnim(a.name));
+  btnWrap.appendChild(b);
+  buttons[a.name] = b;
+}
+
+// ---- Model / animation / texture swap ----
+let mixer = null;
+const actions = {};
+let currentAction = null;
+let currentAnim = null;
+let bakedMaterial = null;
+let originalMap = null;
+let closedTex = null;
+let closedTexReady = false;
+// Both materials (body + double-sided hands) share the same atlas texture,
+// so the sleep swap is applied to every material that carries a map.
+const mappedMaterials = [];
+
+// Preload the closed-eyes texture so the swap is instant.
+new THREE.TextureLoader().load(CLOSED_TEX_URL, (tex) => {
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.flipY = false; // match glTF UV convention of the embedded texture
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  closedTex = tex;
+  closedTexReady = true;
+  if (currentAnim === SLEEP_ANIM) applyTextureFor(currentAnim);
+});
+
+function applyTextureFor(animName) {
+  if (!mappedMaterials.length || !originalMap) return;
+  const target = (animName === SLEEP_ANIM && closedTexReady) ? closedTex : originalMap;
+  for (const m of mappedMaterials) {
+    if (m.map !== target) {
+      m.map = target;
+      m.needsUpdate = true;
+    }
+  }
+}
+
+function selectAnim(name) {
+  const action = actions[name];
+  if (!action) return;
+  for (const a of ANIMS) buttons[a.name].classList.toggle('on', a.name === name);
+  if (currentAction && currentAction !== action) {
+    action.reset().fadeIn(0.35).play();
+    currentAction.fadeOut(0.35);
+  } else if (!currentAction) {
+    action.reset().play();
+  }
+  currentAction = action;
+  currentAnim = name;
+  applyTextureFor(name);
+}
+
+const manager = new THREE.LoadingManager();
+manager.onProgress = (url, loaded, total) => {
+  const p = total ? Math.round(loaded / total * 100) : 0;
+  barfill.style.width = p + '%';
+  pct.textContent = p + '%';
+};
+
+const loader = new GLTFLoader(manager);
+loader.load('swordsman.glb?v=20261204-1', (gltf) => {
+  const model = gltf.scene;
+  model.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.frustumCulled = false;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        m.envMapIntensity = 0.4;
+        if (m.map && !mappedMaterials.includes(m)) {
+          mappedMaterials.push(m);
+          if (!bakedMaterial) bakedMaterial = m;
+          if (!originalMap) originalMap = m.map;
+        }
+      }
+    }
+  });
+  scene.add(model);
+
+  mixer = new THREE.AnimationMixer(model);
+  for (const clip of gltf.animations) {
+    const action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopRepeat);
+    actions[clip.name] = action;
+  }
+
+  loadingEl.style.display = 'none';
+  selectAnim('Idle_9');
+
+  // Hooks for automated verification.
+  window.__viewer = {
+    scene, camera, renderer, mixer, actions, controls,
+    get material() { return bakedMaterial; },
+    get originalMap() { return originalMap; },
+    get closedTex() { return closedTex; },
+    get currentAnim() { return currentAnim; },
+    selectAnim,
+  };
+}, undefined, (err) => {
+  pct.textContent = '読み込みに失敗しました。通信環境の良い場所で開き直してください';
+  console.error(err);
+});
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  // Advance the mixer in steps of at most 0.05s, but cover the real elapsed
+  // time (capped at 0.5s per frame). A plain 0.05s clamp makes playback crawl
+  // in slow motion whenever the frame rate is low (software rendering,
+  // throttled tab). Substepping keeps the motion in real time; at normal
+  // frame rates this is a single step, exactly as before.
+  let remaining = Math.min(clock.getDelta(), 0.5);
+  while (remaining > 0) {
+    const step = Math.min(remaining, 0.05);
+    if (mixer) mixer.update(step);
+    remaining -= step;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
